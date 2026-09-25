@@ -81,6 +81,16 @@ namespace Loris
 //!	other. Warping is not performed in place; the source Partial is not
 //!	modified.
 //!
+//!	To read the source along the trajectory without building a warped
+//!	Partial, read it at the warped time: p.parametersAt(warpedTime(t)).
+//!	At synthesis times within this TimeWarp's domain where the trajectory
+//!	is within the source, that agrees with warp(p) in frequency,
+//!	amplitude, and bandwidth, but not in phase, which advances in envelope
+//!	time in the source and in synthesis time in the warped Partial.
+//!	Outside the domain warpedTime holds its end values, so the source may
+//!	still sound there while warp(p) is silent. warp(p) is what the
+//!	Synthesizer renders.
+//!
 //!	The timing envelope must be a LinearEnvelope, because the warp needs
 //!	to know where the trajectory changes direction, and a generic Envelope
 //!	cannot report its knees. To warp along some other function of time,

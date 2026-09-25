@@ -598,6 +598,56 @@ test_gap_null_spacing(void)
     }
 }
 
+// ----------- test_stored_phases -----------
+//
+//	The Synthesizer honours stored phase only at the first Breakpoint and
+//	at each onset, so the phases stored in a warped Partial must be the
+//	source's own: a crossed source Breakpoint keeps its phase exactly,
+//	whatever the direction and speed of the trajectory, and a knee carries
+//	the source's interpolated phase at that envelope time.
+//
+static void
+test_stored_phases(void)
+{
+    cout << "\t--- testing the phases stored in a warped Partial... ---\n\n";
+
+    const Partial p = makeSource();
+
+    //	knees at envelope times 0.15, 0.35 and 0.15, none of them on a
+    //	source Breakpoint; the source Breakpoint at 0.2 is crossed twice,
+    //	forwards at unit speed and backwards at twice unit speed
+    LinearEnvelope timing;
+    timing.insert(0.0, 0.15);
+    timing.insert(0.2, 0.35);
+    timing.insert(0.3, 0.15);
+    const TimeWarp w(timing);
+
+    const Partial warped = w.warp(p);
+
+    const double expected[] = {0.0, 0.05, 0.2, 0.275, 0.3};
+    const bool isKnee[] = {true, false, true, false, true};
+    const int numExpected = 5;
+
+    const vector<double> times = breakpointTimes(warped);
+    TEST(times.size() == static_cast<vector<double>::size_type>(numExpected));
+
+    int i = 0;
+    for (Partial::const_iterator it = warped.begin(); it != warped.end();
+         ++it, ++i)
+    {
+        SAME_TIME(it.time(), expected[i]);
+        if (isKnee[i])
+        {
+            SAME_PARAM(it.breakpoint().phase(),
+                       p.phaseAt(w.warpedTime(it.time())));
+        }
+        else
+        {
+            SAME_PARAM(it.breakpoint().phase(), SrcPhs[1]);
+        }
+    }
+}
+
 // ----------- test_source_unmodified -----------
 //
 //	Warping is not performed in place. Unlike dilate and resample, the
@@ -714,6 +764,7 @@ main(void)
         test_fold_with_gap();
         test_narrow_gap();
         test_gap_null_spacing();
+        test_stored_phases();
         test_source_unmodified();
         test_validation();
     }
