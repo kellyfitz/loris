@@ -1,33 +1,13 @@
 {
   "permissions": {
     "allow": [
-      "Bash(make)",
-      "Bash(make *)",
-      "Bash(./configure)",
-      "Bash(./configure *)",
-      "Bash(/Users/fitz/Code/loris/configure)",
-      "Bash(/Users/fitz/Code/loris/configure *)",
-      "Bash(./reconf)",
-      "Bash(autoreconf *)",
-      "Bash(aclocal *)",
-      "Bash(autoconf *)",
-      "Bash(automake *)",
-      "Bash(autoheader *)",
-      "Bash(glibtoolize *)",
-      "Bash(libtoolize *)",
-      "Bash(lldb *)",
-      "Bash(xcodebuild *)",
-      "Bash(xcrun *)",
+      "Bash(xcrun --show-sdk-path)",
+      "Bash(xcrun --find *)",
       "Bash(lipo *)",
       "Bash(otool *)",
       "Bash(nm *)",
       "Bash(command -v *)",
       "Bash(sysctl -n *)",
-      "Bash(brew --prefix)",
-      "Bash(brew --prefix *)",
-      "Bash(brew list *)",
-      "Bash(brew info *)",
-      "Bash(brew search *)",
       "Bash(swig -version)",
 
       "Bash(ls)",
@@ -40,7 +20,6 @@
       "Bash(uniq *)",
       "Bash(grep *)",
       "Bash(rg *)",
-      "Bash(awk *)",
       "Bash(sed -n *)",
       "Bash(diff *)",
       "Bash(md5 *)",
@@ -86,23 +65,18 @@
       "Bash(cmake --list-presets *)",
       "Bash(cmake --preset *)",
       "Bash(cmake --build *)",
+      "Bash(cmake --install build --prefix .venv)",
       "Bash(cmake -G *)",
       "Bash(cmake -S *)",
-      "Bash(cmake --install *)",
       "Bash(ctest)",
       "Bash(ctest *)",
       "Bash(ctest --preset *)",
       "Bash(pre-commit run *)",
 
       "Bash(rm -rf build)",
-      "Bash(rm -rf build/*)",
-      "Bash(rm -rf build-*)",
-      "Bash(rm -rf /tmp/claude-501/*)",
-      "Bash(rm -rf /private/tmp/claude-501/*)",
-      "Bash(rsync -a *)",
+      "Bash(rm -rf build-release)",
+      "Bash(rm -rf build-nofftw)",
       "Bash(du -sh *)",
-      "Bash(mkdir -p /tmp/claude-501/*)",
-      "Bash(mkdir -p /private/tmp/claude-501/*)",
 
       "Bash(gh run list *)",
       "Bash(gh run view *)",
@@ -114,17 +88,12 @@
       "Bash(clang --version)",
       "Bash(clang++ --version)",
       "Bash(python3 --version)",
-      "Bash(/Users/fitz/Code/loris/.venv/bin/python --version)",
-      "Bash(/Users/fitz/Code/loris/.venv/bin/python3 --version)",
       "Bash(pre-commit --version)",
 
       "Bash(.venv/bin/python3 -m pydoc loris*)",
-      "Bash(/Users/fitz/Code/loris/.venv/bin/python3 -m pydoc loris*)",
 
       "Bash(.venv/bin/python -c \"import loris; print\\(loris.version\\(\\)\\)\")",
-      "Bash(.venv/bin/python3 -c \"import loris; print\\(loris.version\\(\\)\\)\")",
-      "Bash(/Users/fitz/Code/loris/.venv/bin/python -c \"import loris; print\\(loris.version\\(\\)\\)\")",
-      "Bash(/Users/fitz/Code/loris/.venv/bin/python3 -c \"import loris; print\\(loris.version\\(\\)\\)\")"
+      "Bash(.venv/bin/python3 -c \"import loris; print\\(loris.version\\(\\)\\)\")"
     ],
     "ask": [
       "Bash(git commit)",
@@ -152,10 +121,30 @@
       "Bash(git apply *)",
       "Bash(git am *)",
       "Bash(git filter-branch *)",
-      "Bash(git update-ref *)"
+      "Bash(git update-ref *)",
+
+      "Bash(lldb *)",
+      "Bash(xcodebuild *)",
+      "Bash(awk *)",
+      "Bash(rsync -a *)",
+      "Bash(rm -rf build/*)",
+      "Bash(rm -rf /tmp/claude-501/*)",
+      "Bash(rm -rf /private/tmp/claude-501/*)"
     ]
   },
   "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/check-python.sh",
+            "timeout": 15,
+            "statusMessage": "Checking Python"
+          }
+        ]
+      }
+    ],
     "PostToolUse": [
       {
         "matcher": "Write|Edit|MultiEdit",

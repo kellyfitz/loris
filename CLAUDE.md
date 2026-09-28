@@ -30,6 +30,38 @@ Presets: `default`, `release`, `nofftw` for local work; `ci`, `ci-release`,
 `ci-nofftw` are what GitHub Actions runs on Ubuntu and macOS. When you do run
 cmake by hand, give explicit `-S`/`-B` paths.
 
+The local presets are not in the repository. They live in
+`CMakeUserPresets.json`, which is gitignored, so a fresh clone or a new
+worktree has only the `ci` presets. Before the first build there, copy the
+template and create the venv the presets point at (`${sourceDir}/.venv`, which
+is per-checkout and also gitignored).
+
+The Python module requires Python 3.12 or later (`LORIS_PYTHON_MIN` in the
+top-level `CMakeLists.txt`). With an older interpreter, configure only warns
+("Python module cannot be built") and carries on without the module, so
+`run_pytest` is never registered and ctest quietly runs one test fewer, all
+passing. macOS's `/usr/bin/python3` is 3.9, so check the interpreter before
+creating the venv, and stop and ask Kelly if the check fails rather than
+working without the module:
+
+```bash
+python3 -c 'import sys; sys.exit(sys.version_info < (3, 12))' \
+  || { echo "python3 is older than 3.12"; python3 --version; exit 1; }
+cp CMakeUserPresets.json.example CMakeUserPresets.json
+python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+```
+
+An existing `.venv` is held to the same floor: if
+`.venv/bin/python --version` reports anything older than 3.12, it was made
+with the wrong interpreter; say so rather than building against it.
+
+A SessionStart hook (`.claude/hooks/check-python.sh`, reading the floor from
+`LORIS_PYTHON_MIN`) runs these checks at the start of every session and says
+so when `.venv` is missing or too old. It is silent when all is well.
+
+Do not fall back to a bare `cmake` configure if `--preset default` reports
+"No such preset"; set up the checkout as above instead.
+
 The build is warning-free and should stay that way. Docs build with
 `cmake --build build --target docs`.
 
