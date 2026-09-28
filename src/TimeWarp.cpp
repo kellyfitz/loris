@@ -22,7 +22,7 @@
  *
  * TimeWarp.cpp
  *
- * Implementation of class TimeWarp.
+ * Implementation of classes TimeWarp and WarpedEnvelope.
  *
  * Kelly Fitz, 19 Sep 2026
  * loris@cerlsoundgroup.org
@@ -37,6 +37,8 @@
 #include "BreakpointUtils.h"
 #include "LorisExceptions.h"
 #include "Synthesizer.h"
+
+#include <utility>
 
 //	begin namespace
 namespace Loris
@@ -85,6 +87,109 @@ validateTiming(const LinearEnvelope &timing, double fadeTime)
     if (0. > fadeTime)
     {
         Throw(InvalidArgument, "A TimeWarp fade time must be non-negative.");
+    }
+}
+
+// ---------------------------------------------------------------------------
+//	followTrajectory	(STATIC)
+// ---------------------------------------------------------------------------
+//	Walk a trajectory knot by knot, telling the walker about each knot
+//	(walker.knee) and each segment between consecutive knots
+//	(walker.segment), in increasing synthesis time. Every knot is reported
+//	exactly once, the first before any segment and each later one after
+//	the segment it ends.
+//
+template <class Walker>
+static void
+followTrajectory(const LinearEnvelope &timing, Walker &walker)
+{
+    LinearEnvelope::const_iterator knot = timing.begin();
+    double tPrev = knot->first;
+    double tauPrev = knot->second;
+
+    walker.knee(tPrev, tauPrev);
+
+    for (++knot; knot != timing.end(); ++knot)
+    {
+        const double tNext = knot->first;
+        const double tauNext = knot->second;
+
+        walker.segment(tPrev, tauPrev, tNext, tauNext);
+        walker.knee(tNext, tauNext);
+
+        tPrev = tNext;
+        tauPrev = tauNext;
+    }
+}
+
+// ---------------------------------------------------------------------------
+//	crossSegment	(STATIC)
+// ---------------------------------------------------------------------------
+//	Visit the elements of a time-ordered sequence [begin, end) that one
+//	segment of a trajectory crosses, those at envelope times strictly
+//	between tauA and tauB, in increasing synthesis time, calling
+//	visit(t, it) with the synthesis time t at which the trajectory crosses
+//	the element at it. The knots at either end of the segment are the
+//	walker's knees, so elements at exactly tauA or tauB are not visited. A
+//	stationary segment crosses nothing.
+//
+//	pos must be the first element at an envelope time not earlier than
+//	tauA (the lower bound, as Partial::findAfter returns), and timeOf(it)
+//	must return the envelope time of the element at it.
+//
+//	The Partial and the LinearEnvelope warps share this, so that both map
+//	a crossing onto synthesis time with the same arithmetic.
+//
+template <class Iter, class TimeOf, class Visit>
+static void
+crossSegment(double tA, double tauA, double tB, double tauB, Iter begin,
+             Iter end, Iter pos, TimeOf timeOf, Visit visit)
+{
+    if (tauB == tauA)
+    {
+        //	the trajectory is stationary, and the two knees bracketing
+        //	this segment say everything there is to say about it:
+        return;
+    }
+
+    //	map an envelope time within this segment onto synthesis time:
+    const double dtdtau = (tB - tA) / (tauB - tauA);
+
+    if (tauB > tauA)
+    {
+        //	forward: ascend through the elements in (tauA, tauB)
+        Iter it = pos;
+        while (it != end && timeOf(it) <= tauA)
+        {
+            ++it;
+        }
+        while (it != end && timeOf(it) < tauB)
+        {
+            visit(tA + ((timeOf(it) - tauA) * dtdtau), it);
+            ++it;
+        }
+    }
+    else
+    {
+        //	reverse: descend through the elements in (tauB, tauA), which
+        //	still visits them in increasing synthesis time
+        if (pos == begin)
+        {
+            //	no element earlier than tauA
+            return;
+        }
+        Iter it = pos;
+        --it; //	the latest element earlier than tauA
+
+        while (timeOf(it) > tauB)
+        {
+            visit(tA + ((timeOf(it) - tauA) * dtdtau), it);
+            if (it == begin)
+            {
+                break;
+            }
+            --it;
+        }
     }
 }
 
@@ -160,53 +265,11 @@ class PartialWalker
     void
     segment(double tA, double tauA, double tB, double tauB)
     {
-        if (tauB == tauA)
-        {
-            //	the trajectory is stationary, the Partial is frozen at tauA
-            //	and the two knees bracketing this segment say everything
-            //	there is to say about it:
-            return;
-        }
-
-        //	map an envelope time within this segment onto synthesis time:
-        const double dtdtau = (tB - tA) / (tauB - tauA);
-
-        if (tauB > tauA)
-        {
-            //	forward: ascend through the Breakpoints in (tauA, tauB)
-            Partial::const_iterator it = _src.findAfter(tauA);
-            while (it != _src.end() && it.time() <= tauA)
-            {
-                ++it;
-            }
-            while (it != _src.end() && it.time() < tauB)
-            {
-                emitInside(tA + ((it.time() - tauA) * dtdtau), it.breakpoint());
-                ++it;
-            }
-        }
-        else
-        {
-            //	reverse: descend through the Breakpoints in (tauB, tauA),
-            //	which still visits them in increasing synthesis time
-            Partial::const_iterator it = _src.findAfter(tauA);
-            if (it == _src.begin())
-            {
-                //	no Breakpoint earlier than tauA
-                return;
-            }
-            --it; //	the latest Breakpoint earlier than tauA
-
-            while (it.time() > tauB)
-            {
-                emitInside(tA + ((it.time() - tauA) * dtdtau), it.breakpoint());
-                if (it == _src.begin())
-                {
-                    break;
-                }
-                --it;
-            }
-        }
+        crossSegment(
+            tA, tauA, tB, tauB, _src.begin(), _src.end(), _src.findAfter(tauA),
+            [](Partial::const_iterator it) { return it.time(); },
+            [this](double t, Partial::const_iterator it)
+            { emitInside(t, it.breakpoint()); });
     }
 
   private:
@@ -273,6 +336,46 @@ class PartialWalker
     }
 
 }; //	end of class PartialWalker
+
+// ---------------------------------------------------------------------------
+//	class EnvelopeWalker
+// ---------------------------------------------------------------------------
+//	Accumulates the knots of a warped LinearEnvelope: the source's value
+//	at each knee of the trajectory, and a copy of each source knot the
+//	trajectory crosses. Unlike a Partial, a LinearEnvelope has no extent
+//	(it holds its end values forever), so there are no gaps and no nulls.
+//
+class EnvelopeWalker
+{
+    LinearEnvelope &_out;       //	the warped envelope under construction
+    const LinearEnvelope &_src; //	the envelope being warped
+
+  public:
+    EnvelopeWalker(LinearEnvelope &out, const LinearEnvelope &src) :
+        _out(out),
+        _src(src)
+    {
+    }
+
+    //	Emit the source's value at a knee of the trajectory.
+    void
+    knee(double t, double tau)
+    {
+        _out.insert(t, _src.valueAt(tau));
+    }
+
+    //	Emit the source knots crossed by one segment of the trajectory.
+    void
+    segment(double tA, double tauA, double tB, double tauB)
+    {
+        typedef LinearEnvelope::const_iterator Iter;
+        crossSegment(
+            tA, tauA, tB, tauB, _src.begin(), _src.end(),
+            _src.lower_bound(tauA), [](Iter it) { return it->first; },
+            [this](double t, Iter it) { _out.insert(t, it->second); });
+    }
+
+}; //	end of class EnvelopeWalker
 
 // ---------------------------------------------------------------------------
 //	TimeWarp constructor
@@ -433,26 +536,96 @@ TimeWarp::warp(const Partial &p) const
     }
 
     PartialWalker walker(result, p, _fadeTime);
-
-    LinearEnvelope::const_iterator knot = _timing.begin();
-    double tPrev = knot->first;
-    double tauPrev = knot->second;
-
-    walker.knee(tPrev, tauPrev);
-
-    for (++knot; knot != _timing.end(); ++knot)
-    {
-        const double tNext = knot->first;
-        const double tauNext = knot->second;
-
-        walker.segment(tPrev, tauPrev, tNext, tauNext);
-        walker.knee(tNext, tauNext);
-
-        tPrev = tNext;
-        tauPrev = tauNext;
-    }
+    followTrajectory(_timing, walker);
 
     return result;
+}
+
+// ---------------------------------------------------------------------------
+//	warp (LinearEnvelope)
+// ---------------------------------------------------------------------------
+//!	Return a new LinearEnvelope that is the specified envelope rendered
+//!	along this TimeWarp's trajectory.
+//
+LinearEnvelope
+TimeWarp::warp(const LinearEnvelope &e) const
+{
+    LinearEnvelope result;
+
+    if (e.empty())
+    {
+        return result;
+    }
+
+    EnvelopeWalker walker(result, e);
+    followTrajectory(_timing, walker);
+
+    return result;
+}
+
+// ---------------------------------------------------------------------------
+//	WarpedEnvelope constructor
+// ---------------------------------------------------------------------------
+//!	Construct an Envelope that is the specified Envelope rendered along
+//!	the specified TimeWarp's trajectory. Both are copied.
+//
+WarpedEnvelope::WarpedEnvelope(const Envelope &e, const TimeWarp &w) :
+    _env(e.clone()),
+    _warp(w)
+{
+}
+
+// ---------------------------------------------------------------------------
+//	WarpedEnvelope copy constructor
+// ---------------------------------------------------------------------------
+//!	Construct a copy of a WarpedEnvelope, cloning its Envelope.
+//
+WarpedEnvelope::WarpedEnvelope(const WarpedEnvelope &rhs) :
+    _env(rhs._env->clone()),
+    _warp(rhs._warp)
+{
+}
+
+// ---------------------------------------------------------------------------
+//	WarpedEnvelope assignment
+// ---------------------------------------------------------------------------
+//!	Make this WarpedEnvelope a copy of another, cloning its Envelope.
+//
+WarpedEnvelope &
+WarpedEnvelope::operator=(const WarpedEnvelope &rhs)
+{
+    if (&rhs != this)
+    {
+        //	clone first, so that a failure leaves this unchanged:
+        std::unique_ptr<Envelope> env(rhs._env->clone());
+        _warp = rhs._warp;
+        _env = std::move(env);
+    }
+    return *this;
+}
+
+// ---------------------------------------------------------------------------
+//	WarpedEnvelope clone
+// ---------------------------------------------------------------------------
+//!	Return an exact copy of this WarpedEnvelope (following the Prototype
+//!	pattern).
+//
+WarpedEnvelope *
+WarpedEnvelope::clone(void) const
+{
+    return new WarpedEnvelope(*this);
+}
+
+// ---------------------------------------------------------------------------
+//	WarpedEnvelope valueAt
+// ---------------------------------------------------------------------------
+//!	Return the value of the Envelope at the envelope time corresponding
+//!	to the specified synthesis time.
+//
+double
+WarpedEnvelope::valueAt(double t) const
+{
+    return _env->valueAt(_warp.warpedTime(t));
 }
 
 } // namespace Loris

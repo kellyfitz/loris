@@ -165,6 +165,7 @@ class LinearEnvelope : public Envelope, private std::map<double, double>
     using std::map<double, double>::clear;
     using std::map<double, double>::begin;
     using std::map<double, double>::end;
+    using std::map<double, double>::lower_bound;
     using std::map<double, double>::size_type;
     using std::map<double, double>::value_type;
     using std::map<double, double>::iterator;

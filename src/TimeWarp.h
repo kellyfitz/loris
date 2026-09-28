@@ -24,7 +24,7 @@
  *
  * TimeWarp.h
  *
- * Definition of class TimeWarp.
+ * Definition of classes TimeWarp and WarpedEnvelope.
  *
  * Kelly Fitz, 19 Sep 2026
  * loris@cerlsoundgroup.org
@@ -33,8 +33,11 @@
  *
  */
 
+#include "Envelope.h"
 #include "LinearEnvelope.h"
 #include "Partial.h"
+
+#include <memory>
 
 //	begin namespace
 namespace Loris
@@ -90,6 +93,12 @@ namespace Loris
 //!	Outside the domain warpedTime holds its end values, so the source may
 //!	still sound there while warp(p) is silent. warp(p) is what the
 //!	Synthesizer renders.
+//!
+//!	A TimeWarp warps envelopes too. A LinearEnvelope is warped exactly,
+//!	like a Partial, into a new LinearEnvelope that has knots at the knees
+//!	and at the images of the knots the trajectory crosses; it has no
+//!	extent, so it needs no nulls. Any other Envelope can be warped by a
+//!	WarpedEnvelope, which evaluates it at the warped time on demand.
 //!
 //!	The timing envelope must be a LinearEnvelope, because the warp needs
 //!	to know where the trajectory changes direction, and a generic Envelope
@@ -202,7 +211,86 @@ class TimeWarp
         return warp(p);
     }
 
+    //!	Return a new LinearEnvelope that is the specified envelope rendered
+    //!	along this TimeWarp's trajectory: its value at every synthesis
+    //!	time t is e.valueAt(warpedTime(t)), exactly (up to rounding), both
+    //!	within this TimeWarp's domain and outside it, where both hold their
+    //!	end values. The new envelope has knots at the knots of the timing
+    //!	envelope and at the images of the knots of e the trajectory
+    //!	crosses, and nowhere else. The fade time is not used: an envelope
+    //!	has no extent to leave. The source envelope is not modified.
+    //!
+    //!	If e has no knots, neither does the returned envelope.
+    //!
+    //!	\param	e is the LinearEnvelope to warp.
+    //!	\return	a new, warped LinearEnvelope.
+    LinearEnvelope warp(const LinearEnvelope &e) const;
+
+    //!	Function call operator: same as warp( e ).
+    LinearEnvelope
+    operator()(const LinearEnvelope &e) const
+    {
+        return warp(e);
+    }
+
 }; //	end of class TimeWarp
+
+// ---------------------------------------------------------------------------
+//	class WarpedEnvelope
+//
+//!	Class WarpedEnvelope is an Envelope that is another Envelope rendered
+//!	along a TimeWarp's trajectory: its value at synthesis time t is the
+//!	other Envelope's value at envelope time warpedTime(t).
+//!
+//!	Any Envelope can be warped this way, including one that is not a
+//!	LinearEnvelope and so cannot be warped into a new LinearEnvelope by
+//!	TimeWarp::warp. Nothing is computed until valueAt is called. For a
+//!	LinearEnvelope the two agree: TimeWarp::warp( e ) and
+//!	WarpedEnvelope( e, w ) have the same value at every time.
+//!
+//!	A WarpedEnvelope owns copies of both the Envelope (cloned) and the
+//!	TimeWarp, so the originals need not outlive it.
+//!
+//!	\sa TimeWarp, Envelope
+//
+class WarpedEnvelope : public Envelope
+{
+    //	-- instance variables --
+
+    std::unique_ptr<Envelope> _env; //!	the Envelope warped, a clone
+    TimeWarp _warp;                 //!	the trajectory along which to warp it
+
+    //	-- public interface --
+  public:
+    //	-- construction --
+
+    //!	Construct an Envelope that is the specified Envelope rendered
+    //!	along the specified TimeWarp's trajectory. The Envelope is cloned
+    //!	and the TimeWarp copied.
+    //!
+    //!	\param	e is the Envelope to warp.
+    //!	\param	w is the trajectory along which to warp it.
+    WarpedEnvelope(const Envelope &e, const TimeWarp &w);
+
+    //!	Construct a copy of a WarpedEnvelope, cloning its Envelope.
+    WarpedEnvelope(const WarpedEnvelope &rhs);
+
+    //!	Make this WarpedEnvelope a copy of another, cloning its Envelope.
+    WarpedEnvelope &operator=(const WarpedEnvelope &rhs);
+
+    //	-- Envelope interface --
+
+    //!	Return an exact copy of this WarpedEnvelope (following the
+    //!	Prototype pattern).
+    WarpedEnvelope *clone(void) const override;
+
+    //!	Return the value of the Envelope at the envelope time
+    //!	corresponding to the specified synthesis time.
+    //!
+    //!	\param	t is a synthesis time in seconds.
+    double valueAt(double t) const override;
+
+}; //	end of class WarpedEnvelope
 
 } // namespace Loris
 

@@ -42,6 +42,7 @@
 
 #include <cmath>
 #include <iostream>
+#include <memory>
 #include <vector>
 
 using namespace Loris;
@@ -648,6 +649,253 @@ test_stored_phases(void)
     }
 }
 
+// ----------- envelope helpers -----------
+//
+//	The source envelope used by the envelope tests: knots at the same
+//	times as the source Partial's Breakpoints, with distinct values so that
+//	a knot mapped to the wrong time cannot pass for the right one.
+static const double EnvTimes[] = {0.1, 0.2, 0.4};
+static const double EnvValues[] = {1.0, 3.0, -2.0};
+static const int NumEnvKnots = 3;
+
+static LinearEnvelope
+makeEnvelope(void)
+{
+    LinearEnvelope e;
+    for (int i = 0; i < NumEnvKnots; ++i)
+    {
+        e.insert(EnvTimes[i], EnvValues[i]);
+    }
+    return e;
+}
+
+//	A function of time that is not a LinearEnvelope, and so has no knots.
+class SineEnvelope : public Envelope
+{
+  public:
+    SineEnvelope *
+    clone(void) const override
+    {
+        return new SineEnvelope(*this);
+    }
+
+    double
+    valueAt(double x) const override
+    {
+        return std::sin(2. * std::acos(-1.) * 3. * x);
+    }
+};
+
+//	Check that an envelope agrees with e along w: at every knot of the
+//	warped envelope, half way between consecutive knots, at a dense grid
+//	across the domain, and outside the domain on both sides.
+static void
+testAgreesAlong(const Envelope &warped, const LinearEnvelope &knots,
+                const Envelope &e, const TimeWarp &w)
+{
+    const double tol = TimeTolerance;
+    vector<double> probes;
+    double tPrev = -1.;
+    for (LinearEnvelope::const_iterator it = knots.begin(); it != knots.end();
+         ++it)
+    {
+        probes.push_back(it->first);
+        if (it != knots.begin())
+        {
+            probes.push_back(0.5 * (tPrev + it->first));
+        }
+        tPrev = it->first;
+    }
+    const int numProbes = 200;
+    for (int i = 0; i <= numProbes; ++i)
+    {
+        probes.push_back(w.startTime() + ((w.duration() * i) / numProbes));
+    }
+    probes.push_back(w.startTime() - 0.25);
+    probes.push_back(w.endTime() + 0.25);
+
+    for (vector<double>::size_type i = 0; i < probes.size(); ++i)
+    {
+        const double t = probes[i];
+        TEST(close(warped.valueAt(t), e.valueAt(w.warpedTime(t)), tol));
+    }
+}
+
+// ----------- test_envelope_warp -----------
+//
+//	A LinearEnvelope is warped exactly, like a Partial: knots at the knees
+//	and at the images of the crossed knots, and nowhere else, and the
+//	warped envelope's value at every synthesis time t is the source's value
+//	at envelope time tau(t), outside the domain as well as in it.
+//
+static void
+test_envelope_warp(void)
+{
+    cout << "\t--- testing the LinearEnvelope warp... ---\n\n";
+
+    const LinearEnvelope e = makeEnvelope();
+
+    //	backwards, hold, forwards: the trajectory from test_exactness
+    LinearEnvelope timing;
+    timing.insert(0.0, 0.4);
+    timing.insert(0.3, 0.1);
+    timing.insert(0.5, 0.1);
+    timing.insert(0.8, 0.4);
+    const TimeWarp w(timing);
+
+    const LinearEnvelope warped = w.warp(e);
+
+    //	knees at 0, 0.3, 0.5 and 0.8, all on source knots, which are
+    //	therefore not crossed; the knot at 0.2 is crossed twice
+    const double expTimes[] = {0.0, 0.2, 0.3, 0.5, 0.6, 0.8};
+    const double expValues[] = {-2.0, 3.0, 1.0, 1.0, 3.0, -2.0};
+    const int numExpected = 6;
+
+    TEST(warped.size() == static_cast<LinearEnvelope::size_type>(numExpected));
+    int i = 0;
+    for (LinearEnvelope::const_iterator it = warped.begin(); it != warped.end();
+         ++it, ++i)
+    {
+        SAME_TIME(it->first, expTimes[i]);
+        SAME_PARAM(it->second, expValues[i]);
+    }
+
+    testAgreesAlong(warped, warped, e, w);
+
+    //	the function call operator is the same warp
+    const LinearEnvelope called = w(e);
+    TEST(called.size() == warped.size());
+    for (LinearEnvelope::const_iterator a = called.begin(), b = warped.begin();
+         a != called.end(); ++a, ++b)
+    {
+        TEST(a->first == b->first);
+        TEST(a->second == b->second);
+    }
+
+    //	the source is not modified
+    TEST(e.size() == static_cast<LinearEnvelope::size_type>(NumEnvKnots));
+    i = 0;
+    for (LinearEnvelope::const_iterator it = e.begin(); it != e.end();
+         ++it, ++i)
+    {
+        TEST(it->first == EnvTimes[i]);
+        TEST(it->second == EnvValues[i]);
+    }
+}
+
+// ----------- test_envelope_warp_beyond -----------
+//
+//	A trajectory that runs past both ends of the source envelope, at other
+//	than unit speed, with knees off every source knot: every knot is
+//	crossed, the knees read the source's held end values, and nothing is
+//	faded, because an envelope has no extent.
+//
+static void
+test_envelope_warp_beyond(void)
+{
+    cout << "\t--- testing an envelope warp past the source's ends... ---\n\n";
+
+    const LinearEnvelope e = makeEnvelope();
+
+    LinearEnvelope timing;
+    timing.insert(0.0, 0.0);  //	before the first source knot
+    timing.insert(0.5, 0.6);  //	forwards at 1.2x, past the last
+    timing.insert(0.75, 0.3); //	backwards at 1.2x, between knots
+    const TimeWarp w(timing, 0.01);
+
+    const LinearEnvelope warped = w.warp(e);
+
+    const double expTimes[] = {0.0, 0.1 / 1.2,         0.2 / 1.2, 0.4 / 1.2,
+                               0.5, 0.5 + (0.2 / 1.2), 0.75};
+    const double expValues[] = {1.0, 1.0, 3.0, -2.0, -2.0, -2.0, 0.5};
+    const int numExpected = 7;
+
+    TEST(warped.size() == static_cast<LinearEnvelope::size_type>(numExpected));
+    int i = 0;
+    for (LinearEnvelope::const_iterator it = warped.begin(); it != warped.end();
+         ++it, ++i)
+    {
+        SAME_TIME(it->first, expTimes[i]);
+        SAME_PARAM(it->second, expValues[i]);
+    }
+
+    testAgreesAlong(warped, warped, e, w);
+
+    //	an envelope with no knots is warped to one with none
+    const LinearEnvelope empty;
+    TEST(w.warp(empty).empty());
+}
+
+// ----------- test_warped_envelope -----------
+//
+//	A WarpedEnvelope evaluates any Envelope at the warped time, agrees
+//	with the exact LinearEnvelope warp, owns what it warps, and can be
+//	used wherever an Envelope can.
+//
+static void
+test_warped_envelope(void)
+{
+    cout << "\t--- testing WarpedEnvelope... ---\n\n";
+
+    LinearEnvelope timing;
+    timing.insert(0.0, 0.4);
+    timing.insert(0.3, 0.1);
+    timing.insert(0.5, 0.1);
+    timing.insert(0.8, 0.4);
+
+    const LinearEnvelope e = makeEnvelope();
+    const LinearEnvelope reference = TimeWarp(timing).warp(e);
+
+    //	built from copies that are destroyed before it is used
+    LinearEnvelope *eHeap = new LinearEnvelope(e);
+    TimeWarp *wHeap = new TimeWarp(timing);
+    WarpedEnvelope we(*eHeap, *wHeap);
+    delete eHeap;
+    delete wHeap;
+
+    const TimeWarp w(timing);
+    testAgreesAlong(we, reference, e, w);
+
+    //	a clone outlives its prototype
+    std::unique_ptr<Envelope> cloned;
+    {
+        const WarpedEnvelope scoped(e, w);
+        cloned.reset(scoped.clone());
+    }
+    testAgreesAlong(*cloned, reference, e, w);
+
+    //	copy construction and assignment clone the Envelope
+    const WarpedEnvelope copied(we);
+    testAgreesAlong(copied, reference, e, w);
+
+    const SineEnvelope sine;
+    const TimeWarp rev = TimeWarp::reverse(0.1, 0.4);
+    WarpedEnvelope assigned(sine, rev);
+    assigned = we;
+    testAgreesAlong(assigned, reference, e, w);
+
+    const WarpedEnvelope &alias = assigned;
+    assigned = alias; //	self-assignment
+    testAgreesAlong(assigned, reference, e, w);
+
+    //	any Envelope, not only a LinearEnvelope, is evaluated at the
+    //	warped time
+    const WarpedEnvelope ws(sine, rev);
+    for (int i = 0; i <= 100; ++i)
+    {
+        const double t = rev.startTime() + ((rev.duration() * i) / 100.);
+        TEST(ws.valueAt(t) == sine.valueAt(rev.warpedTime(t)));
+    }
+
+    //	and a WarpedEnvelope serves wherever an Envelope does
+    const ScaleAndOffsetEnvelope scaled = 2. * we;
+    for (int i = 0; i <= 100; ++i)
+    {
+        const double t = w.startTime() + ((w.duration() * i) / 100.);
+        TEST(scaled.valueAt(t) == 2. * we.valueAt(t));
+    }
+}
+
 // ----------- test_source_unmodified -----------
 //
 //	Warping is not performed in place. Unlike dilate and resample, the
@@ -765,6 +1013,9 @@ main(void)
         test_narrow_gap();
         test_gap_null_spacing();
         test_stored_phases();
+        test_envelope_warp();
+        test_envelope_warp_beyond();
+        test_warped_envelope();
         test_source_unmodified();
         test_validation();
     }
