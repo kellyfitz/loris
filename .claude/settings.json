@@ -154,5 +154,19 @@
       "Bash(git filter-branch *)",
       "Bash(git update-ref *)"
     ]
+  },
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Write|Edit|MultiEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "jq -r '.tool_response.filePath // .tool_input.file_path // empty' | { read -r f; case \"$f\" in *.c|*.cc|*.cpp|*.cxx|*.h|*.hh|*.hpp) clang-format -i -style=file --fallback-style=none \"$f\";; esac; }",
+            "statusMessage": "clang-format"
+          }
+        ]
+      }
+    ]
   }
 }
